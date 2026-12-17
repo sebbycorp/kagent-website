@@ -33,7 +33,7 @@ The other defaults depend on how you installed kagent:
 
 ## Prepare a namespace to run agents
 
-An Agent needs a WorkerPool and an Agent Substrate credential policy in its own namespace. A Harness can select only a WorkerPool in the Harness's namespace. Agent Substrate denies every request to read a Secret from a namespace that does not have a credential policy. The denial includes reads of that namespace's own Secrets. Without the policy, the Agent becomes ready. However, every model call fails with a `403 Forbidden` error.
+An Agent needs a WorkerPool and an Agent Substrate credential policy in its own namespace.{{% version include-if="1.0.x" %}} A Harness can select only a WorkerPool in the Harness's namespace.{{% /version %}}{{% version exclude-if="1.0.x" %}} `spec.substrate.workerPoolRef` names the pool. An omitted `namespace` is the Harness's namespace. Set `namespace` to name a pool in another namespace. That namespace has to be in the controller's watch list. See [Restrict kagent to specific namespaces](#restrict-kagent-to-specific-namespaces).{{% /version %}} Agent Substrate denies every request to read a Secret from a namespace that does not have a credential policy. The denial includes reads of that namespace's own Secrets. Without the policy, the Agent becomes ready. However, every model call fails with a `403 Forbidden` error.
 
 The following steps prepare the `team-a` namespace.
 
@@ -169,7 +169,7 @@ The following steps prepare the `team-a` namespace.
 
 To limit the controller, restrict it to the namespaces that run agents. Then, verify that an unwatched namespace stays unmanaged.
 
-`global.watchNamespaces` sets two scopes from one value. The RBAC scope is the set of namespaces where the chart grants the controller RBAC. The watch scope is the set of namespaces that the controller watches. For each listed namespace, the chart replaces the controller's reconciliation and management ClusterRoles and the tool server's ClusterRole with a Role and RoleBinding each. The ClusterRole for service account authentication and the metrics ClusterRoles stay cluster-scoped. The chart appends the install namespace to the list, so the release's own resources remain managed. You can set `global.watchNamespaces` at installation or in a later `helm upgrade` of the kagent release.
+`global.watchNamespaces` sets two scopes from one value. The RBAC scope is the set of namespaces where the chart grants the controller RBAC. The watch scope is the set of namespaces that the controller watches.{{% version exclude-if="1.0.x" %}} WorkerPools are watched in that same list. A `workerPoolRef` whose namespace is outside the list reports `WorkerPoolNotFound`. An empty list watches every namespace. The pool's namespace must also be covered by `rbac.namespaces`.{{% /version %}} For each listed namespace, the chart replaces the controller's reconciliation and management ClusterRoles and the tool server's ClusterRole with a Role and RoleBinding each. The ClusterRole for service account authentication and the metrics ClusterRoles stay cluster-scoped. The chart appends the install namespace to the list, so the release's own resources remain managed. You can set `global.watchNamespaces` at installation or in a later `helm upgrade` of the kagent release.
 
 The following steps limit the controller to the `team-a` namespace from [Prepare a namespace to run agents](#prepare-a-namespace-to-run-agents), and use its `team-a-agent` Agent to verify the result.
 
