@@ -529,7 +529,7 @@ A {{< gloss "Worker" >}}Worker{{< /gloss >}} is an ordinary Kubernetes pod, so e
 A lost Actor moves to `ACTOR_STATE_CRASHED`, and Agent Substrate refuses the `resume` and `suspend` operation on an Actor in this state. kagent does not recover the Actor on its own, so the {{< gloss "Session" >}}Session{{< /gloss >}} stays crashed until a client asks for recovery.
 {{% /version %}}
 {{% version exclude-if="1.0.x" %}}
-A lost Actor moves to `ACTOR_STATE_CRASHED`, and Agent Substrate refuses the `resume` and `suspend` operation on an Actor in this state. By default, the {{< gloss "Session" >}}Session{{< /gloss >}} stays crashed until a client asks for recovery. To recover without a separate call, see [Recover crashed Sessions automatically](#recover-crashed-sessions-automatically).
+A lost Actor moves to `ACTOR_STATE_CRASHED`, and Agent Substrate refuses the `resume` and `suspend` operation on an Actor in this state. By default, the {{< gloss "Session" >}}Session{{< /gloss >}} stays crashed until a client calls `RevertSession` or deletes the Session. To recover on the next send and on a timer, see [Recover crashed Sessions automatically](#recover-crashed-sessions-automatically).
 {{% /version %}}
 
 {{% version include-if="1.0.x" %}}
@@ -601,16 +601,29 @@ substrateWorkerPool:
 
 ### Recover crashed Sessions automatically {#recover-crashed-sessions-automatically}
 
-By default, kagent recovers a crashed Session only when a client calls `RevertSession` or someone selects **Recover** in the UI. With automatic recovery turned on, the client does not need to send a separate request to recover the crashed session. Instead, the client sends the next message as usual, and kagent recovers the Session as part of handling that message. The sender still needs update access to the Session, because the recovery restores the Session to its last snapshot and fails the interrupted turn. 
+By default, `config.sessions.automaticRecovery` is `false`. A crashed Session stays crashed until a client calls `RevertSession`, selects **Recover** in the UI, or deletes the Session. Set the field to `true`. A send then starts that recovery, and a leader-elected sweeper recovers crashes in the background.
 
-Automatic recovery is started in the following cases: 
+A send starts recovery in these cases:
+
 * The send reaches a crashed runtime.
 * The send is refused because a crashed turn is still open.
 * The send is blocked by a suspension whose Worker was lost.
 
-A send that starts a recovery waits at most 10 seconds. If the recovery is still running, the send returns `KAGENT_SEND_NOT_ACCEPTED` with `state: RECOVERING` and `retryAfterMs: 1000`. Wait for the 1000ms to pass. Then, retry the send with the same message ID to continue the recovery. A send that arrives while a recovery is already running waits for that recovery.
+The sender needs update access to the Session. Recovery restores the Actor to its last durable snapshot and fails the interrupted turn. A send that starts a recovery waits at most 10 seconds. If the recovery is still running, the send returns `KAGENT_SEND_NOT_ACCEPTED` with `state: RECOVERING` and `retryAfterMs: 1000`. Retry the send with the same message ID after that delay. A send that arrives while a recovery is already running waits for that recovery.
 
-To enable automatic session recovery, set the `config.sessions.automaticRecovery` field in your {{< reuse "kagent-docs/snippets/name-product.md" >}} Helm values.
+The sweeper runs every `config.sessions.automaticRecoveryInterval` (default `60s`) while automatic recovery is on. Each pass reads the Actor for every Session that a crash can leave stuck: a `READY` Session with an active task, an unpublished result, or a held suspension claim, and any Session whose recovery has not finished. A healthy Actor is unchanged. For a crashed Actor, the sweeper fails the turn, sends its push notification immediately, and restores the runtime from the last durable snapshot. A missing or replaced Actor is recorded as `FAILED` with operation `NONE` and failure reason `RuntimeLost`. The interval must be greater than `0s`. The chart writes a setting into the rendered config only when you set it, so a release that predates the settings can still read the default config.
+
+Substrate marks an Actor `CRASHED` when the worker reports that the sandbox died, or when the worker's pod object is deleted. An Actor whose node stops responding stays `RUNNING` while that pod object remains. Recovery starts after Kubernetes deletes the object.
+
+When an accepted send ends with no result from its runtime, the gateway reads the Actor once and names the failure. The gateway does this on every such send.
+
+* `KAGENT_RUNTIME_CRASHED`: Substrate confirmed the crash. The turn will not finish.
+* `KAGENT_RUNTIME_UNAVAILABLE`: the failure is internal and the crash is unconfirmed. The turn may still finish.
+* `DEADLINE_EXCEEDED`: the call timed out. The gateway returns that status.
+
+The task and its push notification carry that outcome.
+
+To enable automatic session recovery, set `config.sessions.automaticRecovery` in your {{< reuse "kagent-docs/snippets/name-product.md" >}} Helm values.
 
 ```yaml
 config:
@@ -620,7 +633,8 @@ config:
 
 | Setting | Description |
 | ------- | ----------- |
-| `config.sessions.automaticRecovery` | Set to `true` to let a send start a recovery. The default is `false`. |
+| `config.sessions.automaticRecovery` | bool. Default `false`. Set to `true` to recover a crashed runtime on send and on the sweeper interval. |
+| `config.sessions.automaticRecoveryInterval` | duration. Default `60s`. How often the sweeper looks for crashed runtimes while `automaticRecovery` is `true`. The value must be greater than `0s`. |
 {{% /version %}}
 
 ### Graceful pod deletion
@@ -709,6 +723,10 @@ A client can delete a Session at any time, and kagent runs the same deletion wor
    ```console
    Error: delete Session: work is active or pending; stop active turns or use --force, and retry any pending lifecycle operation: rpc error: code = Aborted desc = begin Session operation: session has an active task or checkpoint: resource conflict
    ```
+
+{{% version exclude-if="1.0.x" %}}
+A plain delete that receives this refusal reads the Actor once. When the Actor is crashed, missing, or replaced, kagent fails the interrupted turn, sends its push notification, and continues the deletion. A healthy runtime keeps the refusal. The read runs on every plain delete, including when `config.sessions.automaticRecovery` is `false`.
+{{% /version %}}
 
 3. To end the work, add the `--force` flag. Forcing stops the active turns, and kagent records each submitted or running task as canceled with the message `Session deleted while the turn was active.` Completed tasks and tasks that wait at `INPUT_REQUIRED` or `AUTH_REQUIRED` keep their state. kagent deletes the Actor without suspending it first and without taking a final snapshot, and it can delete an Actor that is `RESUMING`.
    ```bash
