@@ -185,7 +185,7 @@ substrateWorkerPool:
 
 ### Keep placement scoped to the pool's namespace {#workerpool-placement-labels}
 
-kagent selects a WorkerPool by name and namespace when it compiles an ActorTemplate, and the generated ActorTemplate matches Workers on the `kagent.dev/worker-pool-name` and `kagent.dev/worker-pool-namespace` labels. Agent Substrate matches those labels across every pool and does not check the WorkerPool's namespace. A pool that sets only the name label can therefore be selected from another namespace.
+kagent selects a WorkerPool by name and namespace when it compiles an ActorTemplate, and the generated ActorTemplate matches Workers on the `kagent.dev/worker-pool-name` and `kagent.dev/worker-pool-namespace` labels. {{% version exclude-if="1.0.x" %}}The namespace is `spec.substrate.workerPoolRef.namespace` when that field is set, and the Harness or SandboxTemplate namespace when it is not.{{% /version %}} Agent Substrate matches those labels across every pool and does not check the WorkerPool's namespace. A pool that sets only the name label can therefore be selected from another namespace.
 
 The chart sets both labels from the pool's name and namespace, and applies them after `substrateWorkerPool.labels`. An extra label that reuses either key is overwritten. To add your own labels, set `substrateWorkerPool.labels`.
 
